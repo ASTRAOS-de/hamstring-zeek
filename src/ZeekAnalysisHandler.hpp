@@ -34,6 +34,7 @@ class ZeekAnalysisHandler {
     void startNetworkAnalysis();
     bool areKafkaBrokersReachable() const;
     bool deployZeekctl() const;
+    int  executeZeekctl(const std::string &command) const;
     bool waitForKafkaBrokers(const std::atomic_bool *stop_requested = nullptr) const;
     bool waitForIntervalOrStop(const std::atomic_bool &stop_requested, int interval_seconds) const;
 
@@ -46,4 +47,5 @@ class ZeekAnalysisHandler {
     int                               kafka_wait_interval_seconds_{5};
     int                               kafka_outage_threshold_seconds_{15};
     int                               kafka_recovery_stability_seconds_{30};
+    int                               zeekctl_timeout_seconds_{60};
 };

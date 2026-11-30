@@ -138,6 +138,7 @@ ZeekAnalysisHandler::ZeekAnalysisHandler(const fs::path &zeek_config_location, c
     kafka_wait_interval_seconds_      = parsePositiveEnvInt("HAMSTRING_ZEEK_KAFKA_WAIT_INTERVAL_SECONDS", 5);
     kafka_outage_threshold_seconds_   = parsePositiveEnvInt("HAMSTRING_ZEEK_KAFKA_OUTAGE_THRESHOLD_SECONDS", 15);
     kafka_recovery_stability_seconds_ = parsePositiveEnvInt("HAMSTRING_ZEEK_KAFKA_RECOVERY_STABILITY_SECONDS", 30);
+    zeekctl_timeout_seconds_          = parsePositiveEnvInt("HAMSTRING_ZEEK_ZEEKCTL_TIMEOUT_SECONDS", 60);
 }
 
 void ZeekAnalysisHandler::startAnalysis(AnalysisMode mode) {
@@ -263,9 +264,18 @@ void ZeekAnalysisHandler::startStaticAnalysis() {
     spdlog::info("Finished static analyses");
 }
 
+int ZeekAnalysisHandler::executeZeekctl(const std::string &command) const {
+    try {
+        return executor_->executeWithTimeout({"zeekctl", command}, std::chrono::seconds(zeekctl_timeout_seconds_));
+    } catch (const std::exception &e) {
+        spdlog::error("zeekctl {} failed: {}", command, e.what());
+        return 1;
+    }
+}
+
 bool ZeekAnalysisHandler::deployZeekctl() const {
     spdlog::info("Deploying zeekctl...");
-    int ret = executor_->execute({"zeekctl", "deploy"});
+    int ret = executeZeekctl("deploy");
     if (ret != 0) {
         spdlog::error("zeekctl deploy failed (exit code {})", ret);
         return false;
@@ -277,7 +287,7 @@ bool ZeekAnalysisHandler::deployZeekctl() const {
 
 void ZeekAnalysisHandler::startNetworkAnalysis() {
     if (!deployZeekctl()) {
-        return;
+        throw std::runtime_error("Initial zeekctl deploy failed");
     }
 
     // Block until a shutdown signal is received (e.g. docker stop sending SIGTERM).
@@ -297,6 +307,13 @@ void ZeekAnalysisHandler::startNetworkAnalysis() {
                                                     std::chrono::seconds(kafka_recovery_stability_seconds_)};
 
         while (waitForIntervalOrStop(stop_monitor, kafka_wait_interval_seconds_)) {
+            // "start" checks every node and only starts missing processes.
+            // Unlike "cron", its exit status reports failed node restarts.
+            // Run it even when TCP connectivity to Kafka never failed.
+            if (executeZeekctl("start") != 0) {
+                spdlog::warn("Zeek health check failed; scheduling a full worker recycle.");
+                recovery_controller.requestRecovery(KafkaRecoveryController::Clock::now());
+            }
             const auto event =
                 recovery_controller.update(areKafkaBrokersReachable(), KafkaRecoveryController::Clock::now());
             switch (event) {
@@ -323,7 +340,7 @@ void ZeekAnalysisHandler::startNetworkAnalysis() {
                 }
 
                 spdlog::warn("Kafka recovery is stable. Restarting Zeek workers to recreate the Kafka plugin.");
-                int stop_ret = executor_->execute({"zeekctl", "stop"});
+                int stop_ret = executeZeekctl("stop");
                 if (stop_ret != 0) {
                     spdlog::warn("zeekctl stop during Kafka recovery failed (exit code {}); attempting deploy anyway.",
                                  stop_ret);
@@ -360,7 +377,7 @@ void ZeekAnalysisHandler::startNetworkAnalysis() {
     if (kafka_monitor.joinable()) {
         kafka_monitor.join();
     }
-    executor_->execute({"zeekctl", "stop"});
+    executeZeekctl("stop");
 
     spdlog::info("Network analysis stopped");
 }

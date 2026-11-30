@@ -129,7 +129,7 @@ jobs:
           file: ./src/Dockerfile
           platforms: linux/amd64,linux/arm64
           build-args: |
-            LIBRDKAFKA_VERSION=${{ matrix.LIBRDKAFKA_VERSION }}
-            ZEEK_KAFKA_VERSION=${{ matrix.ZEEK_KAFKA_VERSION }}
+            LIBRDKAFKA_VERSION=${{ matrix.librdkafka_version }}
+            ZEEK_KAFKA_VERSION=${{ matrix.zeek_kafka_version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

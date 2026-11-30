@@ -100,3 +100,107 @@ TEST_F(ZeekAnalysisHandlerTest, StaticAnalysisHandlesFailedCommand) {
     auto calls = mock_executor_->getRecordedCalls();
     EXPECT_EQ(calls.size(), 1);
 }
+
+namespace {
+
+    class NetworkCommandExecutor : public ICommandExecutor {
+      public:
+        explicit NetworkCommandExecutor(bool fail_health) : owner_(pthread_self()), fail_health_(fail_health) {}
+
+        int execute(const std::vector<std::string> &args) const override {
+            commands.push_back(args.at(1));
+            if (args.at(1) == "deploy") {
+                ++deploys;
+                if (fail_health_ && deploys == 2) {
+                    return 1;
+                }
+                if (fail_health_ && deploys == 3) {
+                    pthread_kill(owner_, SIGTERM);
+                }
+            }
+            if (args.at(1) == "start") {
+                ++checks;
+                if (!fail_health_ || checks >= 8) {
+                    pthread_kill(owner_, SIGTERM);
+                }
+                return fail_health_ ? 1 : 0;
+            }
+            return 0;
+        }
+
+        int executeWithTimeout(const std::vector<std::string> &args, std::chrono::milliseconds timeout) const override {
+            timeouts.push_back(timeout);
+            return execute(args);
+        }
+
+        mutable std::vector<std::string>               commands;
+        mutable std::vector<std::chrono::milliseconds> timeouts;
+        mutable int                                    deploys{0};
+        mutable int                                    checks{0};
+
+      private:
+        pthread_t owner_;
+        bool      fail_health_;
+    };
+
+    class NetworkTestSettings {
+      public:
+        NetworkTestSettings() {
+            pthread_sigmask(SIG_BLOCK, nullptr, &original_mask_);
+            for (const auto *key : keys_) {
+                const char *value = std::getenv(key);
+                original_values_.push_back(value ? std::optional<std::string>(value) : std::nullopt);
+                setenv(key, "1", 1);
+            }
+        }
+        ~NetworkTestSettings() {
+            pthread_sigmask(SIG_SETMASK, &original_mask_, nullptr);
+            for (size_t i = 0; i < keys_.size(); ++i) {
+                if (original_values_[i]) {
+                    setenv(keys_[i], original_values_[i]->c_str(), 1);
+                } else {
+                    unsetenv(keys_[i]);
+                }
+            }
+        }
+
+      private:
+        sigset_t                                original_mask_;
+        std::vector<const char *>               keys_{"HAMSTRING_ZEEK_KAFKA_WAIT_INTERVAL_SECONDS",
+                                                      "HAMSTRING_ZEEK_KAFKA_RECOVERY_STABILITY_SECONDS"};
+        std::vector<std::optional<std::string>> original_values_;
+    };
+
+} // namespace
+
+TEST_F(ZeekAnalysisHandlerTest, SupervisesZeekWithoutKafkaOutageAndStopsOnSignal) {
+    NetworkTestSettings settings;
+    auto                executor = std::make_shared<NetworkCommandExecutor>(false);
+    ZeekAnalysisHandler handler("/mock/config.zeek", "/mock/logs", executor);
+
+    handler.startAnalysis(AnalysisMode::Network);
+
+    EXPECT_EQ(executor->commands, (std::vector<std::string>{"deploy", "start", "stop"}));
+    ASSERT_EQ(executor->timeouts.size(), executor->commands.size());
+    for (auto timeout : executor->timeouts) {
+        EXPECT_GT(timeout.count(), 0);
+    }
+}
+
+TEST_F(ZeekAnalysisHandlerTest, RetriesFailedRecycleWhileKafkaRemainsReachable) {
+    NetworkTestSettings settings;
+    auto                executor = std::make_shared<NetworkCommandExecutor>(true);
+    ZeekAnalysisHandler handler("/mock/config.zeek", "/mock/logs", executor);
+
+    handler.startAnalysis(AnalysisMode::Network);
+
+    EXPECT_EQ(executor->deploys, 3);
+    EXPECT_GE(executor->checks, 3);
+    EXPECT_EQ(executor->commands.back(), "stop");
+}
+
+TEST_F(ZeekAnalysisHandlerTest, FailedInitialDeployIsNotReportedAsSuccessfulExit) {
+    mock_executor_->setExitCode(1);
+    ZeekAnalysisHandler handler("/mock/config.zeek", "/mock/logs", mock_executor_);
+    EXPECT_THROW(handler.startAnalysis(AnalysisMode::Network), std::runtime_error);
+}

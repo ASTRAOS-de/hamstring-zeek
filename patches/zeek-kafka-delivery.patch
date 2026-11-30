@@ -1,0 +1,69 @@
+--- a/src/KafkaWriter.h
++++ b/src/KafkaWriter.h
+@@ -41,11 +41,20 @@
+ /**
+  * A logging writer that sends data to a Kafka broker.
+  */
+-class KafkaWriter : public WriterBackend {
++class KafkaWriter : public WriterBackend, public RdKafka::DeliveryReportCb {
+ 
+ public:
+     explicit KafkaWriter(WriterFrontend* frontend);
+     ~KafkaWriter();
++
++    // Failed asynchronous deliveries must not leave a live but silent writer.
++    // The supervisor's zeekctl start recreates the failed Zeek process.
++    void dr_cb(RdKafka::Message& message) override
++    {
++        if (message.err() != RdKafka::ERR_NO_ERROR)
++            FatalError(Fmt("Kafka delivery failed for %s: %s; restarting Zeek",
++                           topic_name.c_str(), message.errstr().c_str()));
++    }
+ 
+     static WriterBackend* Instantiate(WriterFrontend* frontend)
+     {
+--- a/src/KafkaWriter.cc
++++ b/src/KafkaWriter.cc
+@@ -167,6 +167,12 @@
+   }
+ 
+   if (!mocking) {
++    // Surface delivery failures, including timeouts while TCP remains reachable.
++    if (conf->set("dr_cb", this, err) != RdKafka::Conf::CONF_OK) {
++      Error(Fmt("Failed to register Kafka delivery callback: %s", err.c_str()));
++      return false;
++    }
++
+     // create kafka producer
+     producer = RdKafka::Producer::create(conf, err);
+     if (!producer) {
+@@ -175,7 +181,9 @@
+     }
+ 
+     // create handle to topic
+-    topic_conf = RdKafka::Conf::create(RdKafka::Conf::CONF_TOPIC);
++    // Inherit topic settings (including message.timeout.ms) from the producer.
++    // An empty explicit topic configuration would discard those defaults.
++    topic_conf = nullptr;
+     topic = RdKafka::Topic::create(producer, topic_name, topic_conf, err);
+     if (!topic) {
+       Error(Fmt("Failed to create topic handle: %s", err.c_str()));
+@@ -253,7 +261,8 @@
+       producer->poll(0);
+     } else {
+       std::string err = RdKafka::err2str(resp);
+-      Error(Fmt("Kafka send failed: %s", err.c_str()));
++      FatalError(Fmt("Kafka send failed: %s; restarting Zeek", err.c_str()));
++      return false;
+     }
+   }
+   return true;
+--- a/scripts/Seiso/Kafka/__load__.zeek
++++ b/scripts/Seiso/Kafka/__load__.zeek
+@@ -20,4 +20,6 @@
+ # loaded automatically at that point.
+ #
+ 
++# Activate the binary plugin (and its init.zeek constants) before the log script.
++@load-plugin Seiso::Kafka
+ @load ./logs-to-kafka.zeek

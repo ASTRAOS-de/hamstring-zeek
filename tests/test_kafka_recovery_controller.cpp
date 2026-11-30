@@ -51,3 +51,33 @@ TEST_F(KafkaRecoveryControllerTest, ResetsAfterSuccessfulRestartForLaterOutages)
 
     EXPECT_EQ(controller.update(false, now_ + 47s), KafkaRecoveryController::Event::OutageStarted);
 }
+
+TEST_F(KafkaRecoveryControllerTest, ArmsWhenKafkaRecoversBetweenProbesAfterThreshold) {
+    KafkaRecoveryController controller(15s, 30s);
+
+    EXPECT_EQ(controller.update(false, now_), KafkaRecoveryController::Event::OutageStarted);
+    EXPECT_EQ(controller.update(true, now_ + 15s), KafkaRecoveryController::Event::StableRecoveryStarted);
+    EXPECT_EQ(controller.update(true, now_ + 44s), KafkaRecoveryController::Event::None);
+    EXPECT_EQ(controller.update(true, now_ + 45s), KafkaRecoveryController::Event::RestartDue);
+}
+
+TEST_F(KafkaRecoveryControllerTest, RecoversUnhealthyZeekWhileKafkaRemainsReachable) {
+    KafkaRecoveryController controller(15s, 30s);
+
+    EXPECT_EQ(controller.update(true, now_), KafkaRecoveryController::Event::None);
+    controller.requestRecovery(now_ + 1s);
+    EXPECT_EQ(controller.update(true, now_ + 1s), KafkaRecoveryController::Event::StableRecoveryStarted);
+    // Repeated failed health checks must not postpone recovery indefinitely.
+    controller.requestRecovery(now_ + 20s);
+    EXPECT_EQ(controller.update(true, now_ + 31s), KafkaRecoveryController::Event::RestartDue);
+}
+
+TEST_F(KafkaRecoveryControllerTest, InterruptedRecoveryRequiresNewStableWindow) {
+    KafkaRecoveryController controller(15s, 30s);
+    controller.requestRecovery(now_);
+    controller.update(true, now_);
+    controller.update(false, now_ + 20s);
+    EXPECT_EQ(controller.update(true, now_ + 25s), KafkaRecoveryController::Event::StableRecoveryStarted);
+    EXPECT_EQ(controller.update(true, now_ + 50s), KafkaRecoveryController::Event::None);
+    EXPECT_EQ(controller.update(true, now_ + 55s), KafkaRecoveryController::Event::RestartDue);
+}
