@@ -61,4 +61,4 @@ target_link_libraries(hamstring_zeek_tests PRIVATE
 )
 
 include(GoogleTest)
-gtest_discover_tests(hamstring_zeek_tests)
+gtest_discover_tests(hamstring_zeek_tests PROPERTIES TIMEOUT 20)

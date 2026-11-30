@@ -45,6 +45,38 @@ Please note that in order for the module to work, you need to have an instance o
 
 ## Building
 
+### Live capture recovery
+
+The live supervisor periodically runs `zeekctl start`, which checks all configured
+nodes and restarts missing workers or loggers. It runs independently of Kafka TCP
+readiness, so a failed Zeek process is recovered even when every broker port is up.
+A failed health check or a sustained Kafka outage schedules a full stop/deploy
+cycle after Kafka has been stable for the configured recovery interval.
+
+The Docker image patches the pinned Kafka writer to report failed asynchronous
+deliveries and enqueue failures as fatal Zeek errors. Kafka messages have a
+60-second delivery deadline and the producer queue is bounded to 16 MiB per
+writer. A failed writer exits and is recreated by the supervisor rather than
+remaining alive without forwarding data. This restores capture automatically;
+it does not provide durable buffering or replay of packets lost during an outage
+or restart. The same writer delivery deadline applies to static PCAP analysis.
+
+Recovery settings are environment variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HAMSTRING_ZEEK_KAFKA_WAIT_INTERVAL_SECONDS` | `5` | Interval between broker and Zeek health checks. |
+| `HAMSTRING_ZEEK_KAFKA_OUTAGE_THRESHOLD_SECONDS` | `15` | Outage duration that arms a full worker recycle. |
+| `HAMSTRING_ZEEK_KAFKA_RECOVERY_STABILITY_SECONDS` | `30` | Kafka stability period before recycling workers or retrying a failed recycle. |
+| `HAMSTRING_ZEEK_ZEEKCTL_TIMEOUT_SECONDS` | `60` | Deadline for each `zeekctl` command, including shutdown. |
+
+The Docker build runs `tests/check_kafka_delivery.py` against the patched plugin
+and installed Zeek. A test broker accepts TCP connections but never responds to
+Kafka requests. The test verifies that a delivery timeout or a full queue
+terminates Zeek instead of leaving the writer silently active.
+
+### Compile the supervisor
+
 Install [vcpkg](https://github.com/microsoft/vcpkg) and required building tools:
 
 ```bash

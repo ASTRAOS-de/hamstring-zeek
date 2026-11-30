@@ -19,17 +19,22 @@ RUN cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=/opt/vcpkg/scripts/buildsystems/v
 # Stage 2: Final runtime image
 FROM zeek/zeek:8.0
 
+COPY patches/zeek-kafka-delivery.patch /opt/zeek-kafka-delivery.patch
+COPY tests/check_kafka_delivery.py tests/kafka_delivery_smoke.zeek /opt/kafka-recovery-test/
+
 # Combine package installation, builds, and cleanup in a single RUN
 # This ensures build tools like cmake and gcc don't bloat the final layer size
 RUN apt update -y && apt upgrade -y && apt install -y \
     build-essential \
     cmake \
     curl \
+    git \
     librdkafka-dev \
     libssl-dev \
     libpcap-dev \
     vim \
     pkg-config \
+    patch \
     iproute2 \
     && curl -fsSL https://github.com/edenhill/librdkafka/archive/refs/tags/v1.4.4.tar.gz -o /tmp/librdkafka.tar.gz \
     && tar -xzf /tmp/librdkafka.tar.gz -C /tmp \
@@ -38,12 +43,21 @@ RUN apt update -y && apt upgrade -y && apt install -y \
     && make -j"$(nproc)" \
     && make install \
     && ldconfig \
-    && yes | zkg install seisollc/zeek-kafka --version v1.2.0 --user-var LIBRDKAFKA_ROOT=/usr/local \
+    && curl -fsSL https://github.com/SeisoLLC/zeek-kafka/archive/refs/tags/v1.2.0.tar.gz -o /tmp/zeek-kafka.tar.gz \
+    && mkdir /tmp/zeek-kafka \
+    && tar -xzf /tmp/zeek-kafka.tar.gz -C /tmp/zeek-kafka --strip-components=1 \
+    && cd /tmp/zeek-kafka \
+    && patch -p1 < /opt/zeek-kafka-delivery.patch \
+    && git init -q \
+    && git add . \
+    && git -c user.name="Hamstring image build" -c user.email="build@localhost" commit -qm "Apply delivery recovery patch" \
+    && zkg install --force --skiptests /tmp/zeek-kafka --user-var LIBRDKAFKA_ROOT=/usr/local \
+    && python3 /opt/kafka-recovery-test/check_kafka_delivery.py \
     && setcap cap_net_raw,cap_net_admin=+eip $(which zeek) \
-    && apt-get remove --purge -y build-essential cmake curl pkg-config \
+    && apt-get remove --purge -y build-essential cmake curl pkg-config patch \
     && apt-get autoremove -y \
     && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* ~/.zkg
+    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* ~/.zkg /opt/zeek-kafka-delivery.patch /opt/kafka-recovery-test
 
 # Copy only the compiled binary and essential zeek configs from the builder stage
 COPY --from=builder /opt/src/build/hamstring_zeek /opt/hamstring_zeek

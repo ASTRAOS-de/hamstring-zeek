@@ -118,7 +118,10 @@ void ZeekConfigurationHandler::createPluginConfiguration() const {
                 << "  [\"reconnect.backoff.max.ms\"] = \"10000\",\n"
                 << "  [\"message.send.max.retries\"] = \"10000000\",\n"
                 << "  [\"retry.backoff.ms\"] = \"1000\",\n"
-                << "  [\"message.timeout.ms\"] = \"0\");\n"
+                // Delivery failures must surface so the supervised Kafka writer
+                // can be recreated instead of buffering forever.
+                << "  [\"message.timeout.ms\"] = \"60000\",\n"
+                << "  [\"queue.buffering.max.kbytes\"] = \"16384\");\n"
                 << "redef Kafka::tag_json = F;\n"
                 << "event zeek_init() &priority=-10\n"
                 << "{\n";

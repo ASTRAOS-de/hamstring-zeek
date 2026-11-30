@@ -29,3 +29,25 @@ TEST(PosixCommandExecutorTest, UnblocksShutdownSignalsBeforeExec) {
     PosixCommandExecutor executor;
     EXPECT_EQ(executor.execute({COMMAND_EXECUTOR_SIGNAL_HELPER}), 0);
 }
+
+TEST(PosixCommandExecutorTest, TerminatesCommandThatIgnoresSigtermOnTimeout) {
+    PosixCommandExecutor executor;
+    const auto           started = std::chrono::steady_clock::now();
+    EXPECT_EQ(executor.executeWithTimeout({COMMAND_EXECUTOR_SIGNAL_HELPER, "hang"}, std::chrono::milliseconds(100)),
+              124);
+    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(5));
+}
+
+TEST(PosixCommandExecutorTest, TimedCommandPreservesExitCodeAndExecFailure) {
+    PosixCommandExecutor executor;
+    EXPECT_EQ(executor.executeWithTimeout({COMMAND_EXECUTOR_SIGNAL_HELPER}, std::chrono::seconds(5)), 0);
+    EXPECT_EQ(executor.executeWithTimeout({"/nonexistent/zeekctl"}, std::chrono::seconds(5)), 127);
+}
+
+TEST(PosixCommandExecutorTest, IsolatesOnlyTimedCommandsFromCallerProcessGroup) {
+    PosixCommandExecutor           executor;
+    const std::vector<std::string> args{COMMAND_EXECUTOR_SIGNAL_HELPER, "check-group", std::to_string(getpgrp())};
+    // Static PCAP commands must still receive terminal signals normally.
+    EXPECT_EQ(executor.execute(args), 0);
+    EXPECT_EQ(executor.executeWithTimeout(args, std::chrono::seconds(5)), 1);
+}

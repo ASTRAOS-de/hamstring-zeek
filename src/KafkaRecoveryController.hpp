@@ -45,10 +45,13 @@ class KafkaRecoveryController {
             return Event::None;
         }
 
-        if (!recovery_armed_) {
+        // Kafka may recover between probes. Evaluate the elapsed outage here
+        // as well, rather than requiring a second failed probe to arm recovery.
+        if (!recovery_armed_ && now - *outage_started_ < outage_threshold_) {
             reset();
             return Event::TransientOutageResolved;
         }
+        recovery_armed_ = true;
 
         if (!recovery_started_) {
             recovery_started_ = now;
@@ -61,6 +64,14 @@ class KafkaRecoveryController {
         }
 
         return Event::None;
+    }
+
+    /// A failed Zeek health check requires recovery even when Kafka ports are up.
+    void requestRecovery(TimePoint now) {
+        if (!outage_started_) {
+            outage_started_ = now;
+        }
+        recovery_armed_ = true;
     }
 
     /// Call after an attempted Zeek recycle. A failed attempt is retried only

@@ -133,7 +133,8 @@ TEST_F(ZeekConfigHandlerTest, ConfigureIntegration) {
     EXPECT_NE(content.find("pipeline-logserver_in-http"), std::string::npos);
     EXPECT_NE(content.find("127.0.0.1:9092"), std::string::npos);
     EXPECT_NE(content.find("[\"message.send.max.retries\"] = \"10000000\""), std::string::npos);
-    EXPECT_NE(content.find("[\"message.timeout.ms\"] = \"0\""), std::string::npos);
+    EXPECT_NE(content.find("[\"message.timeout.ms\"] = \"60000\""), std::string::npos);
+    EXPECT_NE(content.find("[\"queue.buffering.max.kbytes\"] = \"16384\""), std::string::npos);
 
     std::ifstream node(node_cfg);
     std::string   node_content((std::istreambuf_iterator<char>(node)), std::istreambuf_iterator<char>());
