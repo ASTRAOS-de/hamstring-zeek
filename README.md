@@ -75,6 +75,12 @@ and installed Zeek. A test broker accepts TCP connections but never responds to
 Kafka requests. The test verifies that a delivery timeout or a full queue
 terminates Zeek instead of leaving the writer silently active.
 
+Compose and direct Docker builds default to librdkafka `1.4.4` and zeek-kafka
+`1.2.0`. Compose accepts `LIBRDKAFKA_VERSION` and `ZEEK_KAFKA_VERSION` environment
+overrides; direct Docker builds accept the same names as `--build-arg` options.
+The delivery recovery patch targets zeek-kafka `1.2.0` and is applied before
+installation. Keep this patch and its build-time checks when changing versions.
+
 ### Compile the supervisor
 
 Install [vcpkg](https://github.com/microsoft/vcpkg) and required building tools:

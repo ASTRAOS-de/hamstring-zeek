@@ -22,6 +22,9 @@ FROM zeek/zeek:8.0
 ARG LIBRDKAFKA_VERSION=1.4.4
 ARG ZEEK_KAFKA_VERSION=1.2.0
 
+COPY patches/zeek-kafka-delivery.patch /opt/zeek-kafka-delivery.patch
+COPY tests/check_kafka_delivery.py tests/kafka_delivery_smoke.zeek /opt/kafka-recovery-test/
+
 # Combine package installation, builds, and cleanup in a single RUN
 # This ensures build tools like cmake and gcc don't bloat the final layer size
 RUN apt update -y && apt upgrade -y && apt install -y \
@@ -43,7 +46,16 @@ RUN apt update -y && apt upgrade -y && apt install -y \
     && make -j"$(nproc)" \
     && make install \
     && ldconfig \
-    && yes | zkg install seisollc/zeek-kafka --version v${ZEEK_KAFKA_VERSION} --user-var LIBRDKAFKA_ROOT=/usr/local \
+    && curl -fsSL https://github.com/SeisoLLC/zeek-kafka/archive/refs/tags/v${ZEEK_KAFKA_VERSION}.tar.gz -o /tmp/zeek-kafka.tar.gz \
+    && mkdir /tmp/zeek-kafka \
+    && tar -xzf /tmp/zeek-kafka.tar.gz -C /tmp/zeek-kafka --strip-components=1 \
+    && cd /tmp/zeek-kafka \
+    && patch -p1 < /opt/zeek-kafka-delivery.patch \
+    && git init -q \
+    && git add . \
+    && git -c user.name="Hamstring image build" -c user.email="build@localhost" commit -qm "Apply delivery recovery patch" \
+    && zkg install --force --skiptests /tmp/zeek-kafka --user-var LIBRDKAFKA_ROOT=/usr/local \
+    && python3 /opt/kafka-recovery-test/check_kafka_delivery.py \
     && setcap cap_net_raw,cap_net_admin=+eip $(which zeek) \
     && apt-get remove --purge -y build-essential cmake curl pkg-config patch \
     && apt-get autoremove -y \
