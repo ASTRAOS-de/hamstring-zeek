@@ -39,6 +39,7 @@ RUN apt update -y && apt upgrade -y && apt install -y \
     pkg-config \
     patch \
     iproute2 \
+    tini \
     && curl -fsSL https://github.com/edenhill/librdkafka/archive/refs/tags/v${LIBRDKAFKA_VERSION}.tar.gz -o /tmp/librdkafka.tar.gz \
     && tar -xzf /tmp/librdkafka.tar.gz -C /tmp \
     && cd /tmp/librdkafka-${LIBRDKAFKA_VERSION} \
@@ -73,4 +74,6 @@ WORKDIR /opt/logs
 RUN mkdir -p "/opt/static_files"
 ENV STATIC_FILES_DIR="/opt/static_files"
 
-CMD ["bash", "-c", "cd /opt/ && /opt/hamstring_zeek -c /opt/config.yaml"]
+# ZeekControl starts background processes that are adopted by PID 1.
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["bash", "-c", "cd /opt/ && exec /opt/hamstring_zeek -c /opt/config.yaml"]
